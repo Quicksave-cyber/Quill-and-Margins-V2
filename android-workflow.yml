@@ -32,6 +32,11 @@ jobs:
       - name: Add Android project
         run: npx cap add android
 
+      - name: Newer credentials library
+        run: |
+          printf "\next {\n    androidxCredentialsVersion = '1.3.0'\n    androidxCredentialsPlayServicesAuthVersion = '1.3.0'\n}\n" >> android/variables.gradle
+          tail -6 android/variables.gradle
+
       - name: App icons
         run: npx capacitor-assets generate --android || echo "icon generation skipped"
 
@@ -60,3 +65,4 @@ jobs:
         with:
           name: quill-and-margin-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          
