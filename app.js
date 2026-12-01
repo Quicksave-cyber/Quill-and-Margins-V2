@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInAnonymously, linkWithPopup, signInWithCredential, linkWithCredential, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signInAnonymously, linkWithPopup, signInWithCredential, linkWithCredential, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, query, orderBy, limit, where, onSnapshot, serverTimestamp, increment, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
@@ -341,9 +341,44 @@ function teardownGlobal() {
   clearSubs();
 }
 
-async function nativeCred() {
-  const r = await plug("FirebaseAuthentication").signInWithGoogle({ skipNativeAuth: true });
-  return GoogleAuthProvider.credential(r.credential?.idToken || null);
+const SITE_URL = "https://quillandmargins.netlify.app";
+let authWaiter = null;
+if (NATIVE) {
+  plug("App")?.addListener("appUrlOpen", e => {
+    try {
+      const u = new URL(e.url), t = u.searchParams.get("t");
+      if (t && authWaiter) { const w = authWaiter; authWaiter = null; w(GoogleAuthProvider.credential(t)); }
+    } catch {}
+  });
+}
+const nativeCred = () => new Promise((res, rej) => {
+  authWaiter = res;
+  const b = plug("Browser");
+  if (!b) { rej(new Error("Browser plugin missing")); return; }
+  b.open({ url: SITE_URL + "/index.html#/appauth" }).catch(rej);
+});
+
+const APPAUTH = !NATIVE && location.hash.startsWith("#/appauth");
+let aaShown = false;
+function finishAppAuth(idToken) {
+  const q = "auth?t=" + encodeURIComponent(idToken);
+  app.innerHTML = `<div class="login"><span class="seal">Q</span><h1>Signed in</h1><p class="tag">Returning to the app…</p><a class="btn primary" href="quillandmargin://${q}">Open Quill &amp; Margin</a></div>`;
+  location.href = `intent://${q}#Intent;scheme=quillandmargin;package=com.quillandmargin.app;end`;
+}
+function showAppAuth() {
+  app.innerHTML = `<div class="login"><span class="seal">Q</span><h1>Quill &amp; Margin</h1><p class="tag">Sign in, then you will be sent back to the app.</p><button class="btn primary" id="ag">Continue with Google</button></div>`;
+  const grab = r => { const c = r && GoogleAuthProvider.credentialFromResult(r); if (c?.idToken) finishAppAuth(c.idToken); else toast("Google did not return a token"); };
+  $("#ag").onclick = async () => {
+    const p = new GoogleAuthProvider();
+    try { grab(await signInWithPopup(auth, p)); }
+    catch (e) {
+      if (["auth/popup-blocked", "auth/operation-not-supported-in-this-environment"].includes(e.code)) { try { sessionStorage.setItem("qm_aa", "1"); } catch {} signInWithRedirect(auth, p); }
+      else if (e.code !== "auth/popup-closed-by-user") toast("Sign-in failed: " + errMsg(e));
+    }
+  };
+  let flag = null;
+  try { flag = sessionStorage.getItem("qm_aa"); sessionStorage.removeItem("qm_aa"); } catch {}
+  if (flag) getRedirectResult(auth).then(r => { if (r) grab(r); }).catch(e => toast("Sign-in failed: " + errMsg(e)));
 }
 
 async function googleSignIn() {
@@ -367,6 +402,7 @@ function showLogin() {
 }
 
 onAuthStateChanged(auth, async user => {
+  if (APPAUTH) { if (!aaShown) { aaShown = true; showAppAuth(); } return; }
   teardownGlobal();
   if (!user) { me = null; showLogin(); return; }
   const ref = doc(db, "users", user.uid);
@@ -1428,8 +1464,7 @@ async function profileView(v, uid, t) {
     $("#so").onclick = async () => {
       if (me.anon && !confirm("Guest accounts can't be recovered after signing out. Continue?")) return;
       await updateDoc(doc(db, "users", me.uid), { lastSeen: 0 }).catch(() => {});
-      if (NATIVE) { try { await plug("FirebaseAuthentication").signOut(); } catch {} }
-      signOut(auth);
+            signOut(auth);
     };
     const lg = $("#lg");
     if (lg) lg.onclick = async () => {
