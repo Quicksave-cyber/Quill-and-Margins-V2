@@ -38,9 +38,17 @@ jobs:
       - name: Sync
         run: npx cap sync android
 
-      - name: Google services file
+      - name: Sign-in link back into the app
         run: |
-          if [ -f google-services.json ]; then cp google-services.json android/app/google-services.json; else echo "google-services.json missing: Google sign-in will not work"; fi
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          f = '<intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="quillandmargin" /></intent-filter>'
+          if "android:scheme=\"quillandmargin\"" not in s:
+              s = s.replace("</activity>", f + "</activity>", 1)
+          open(p, "w").write(s)
+          PY
+          grep -c "scheme=.quillandmargin" android/app/src/main/AndroidManifest.xml
 
       - name: Notification permission
         run: |
