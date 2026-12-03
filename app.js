@@ -132,7 +132,7 @@ const store = {
   get: k => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }
 };
-document.documentElement.dataset.theme = store.get("theme") || "light";
+document.documentElement.dataset.theme = store.get("theme") || "dark";
 let scale = parseFloat(store.get("sc")) || 1;
 const applyScale = () => document.documentElement.style.setProperty("--sc", scale);
 applyScale();
@@ -162,24 +162,70 @@ const todayPrompt = () => {
 };
 
 const CHECK = '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-const badgeHtml = list => (list || []).filter(b => BADGES[b]).map(b => `<span class="bdg">${BADGES[b][0]} ${esc(BADGES[b][1])}</span>`).join("");
+const badgeHtml = list => (list || []).filter(b => BADGES[b]).map(b => `<span class="bdg">${esc(BADGES[b][1])}</span>`).join("");
 const liveStreak = u => (u && (u.lastWriteDay === dayStr() || u.lastWriteDay === dayStr(-1)) ? u.streak || 0 : 0);
 const moodStyle = p => (p.mood && p.mood !== "plain" && MOODS[p.mood] ? ` style="--mood:${MOODS[p.mood][1]}"` : "");
 const safeCover = c => (typeof c === "string" && /^data:image\//.test(c) ? c : "");
 
+const likedMap = new Map();
+const cardInfo = new Map();
+const HEART_I = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.4A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>';
+const CMT_I = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H10l-4 4v-4H5z"/></svg>';
+const SHR_I = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12v7h14v-7M12 4v11M8 8l4-4 4 4"/></svg>';
+
 const cardHtml = (p, showAuthor = true) => {
   const w = p.words || wordCount(p.body);
   const cv = safeCover(p.cover);
-  return `<a class="card ${p.type}"${moodStyle(p)} href="#/post/${p.id}">
+  cardInfo.set(p.id, p);
+  const on = likedMap.get(p.id) === true;
+  const tags = (p.tags || []).slice(0, 3).map(t => "#" + esc(t)).join(" ");
+  return `<div class="card ${p.type}"${moodStyle(p)} data-id="${p.id}">
+    <a class="clink" href="#/post/${p.id}">
     ${cv ? `<img class="cover" src="${esc(cv)}" alt="" loading="lazy">` : ""}
     <div class="cbody">
-    <span class="badge">${p.type === "poem" ? "Poem" : "Story"}</span>${p.genre ? `<span class="gen">${esc(p.genre)}</span>` : ""}${p.mature ? '<span class="mat">18+</span>' : ""}
+    <div class="badges2"><span class="badge">${p.type === "poem" ? "Poem" : "Story"}</span>${p.genre ? `<span class="gen">${esc(p.genre)}</span>` : ""}${p.mature ? '<span class="mat">18+</span>' : ""}</div>
     <h2>${esc(p.title)}</h2>
-    <p class="by">${showAuthor ? av(p.authorId, p.authorName, p.authorPhoto, "xs") + " " + esc(p.authorName) + " · " : ""}${ago(toMs(p.createdAt))}${p.type === "story" ? " · " + readTime(w) : ""}${p.chapterCount > 1 ? " · " + p.chapterCount + " chapters" : ""}</p>
     ${p.series ? `<p class="ser">${esc(p.series)}${p.seriesNo ? " #" + p.seriesNo : ""}</p>` : ""}
-    <p class="excerpt">${esc(excerpt(p))}</p>
-    <div class="meta"><div class="tags">${(p.tags || []).map(t => `<span>#${esc(t)}</span>`).join("")}</div><span>♥ ${p.likeCount || 0}</span><span>✎ ${p.commentCount || 0}</span></div></div></a>`;
+    <p class="by">${showAuthor ? av(p.authorId, p.authorName, p.authorPhoto, "xs") + `<span>${esc(p.authorName)}</span><i>·</i>` : ""}<span>${ago(toMs(p.createdAt))}</span>${p.type === "story" ? "<i>·</i><span>" + readTime(w) + "</span>" : ""}${p.chapterCount > 1 ? "<i>·</i><span>" + p.chapterCount + " chapters</span>" : ""}</p>
+    <p class="excerpt">${esc(excerpt(p))}</p></div></a>
+    <div class="cfoot"><span class="ctags">${tags}</span><button type="button" class="cheart${on ? " on" : ""}" data-a="like" aria-label="Like">${HEART_I}<span class="n">${p.likeCount || 0}</span></button><a class="ccm" href="#/post/${p.id}">${CMT_I}<span>${p.commentCount || 0}</span></a></div></div>`;
 };
+
+const paintLike = (id, on) => {
+  document.querySelectorAll(`.card[data-id="${id}"] .cheart`).forEach(b => b.classList.toggle("on", !!on));
+};
+let hydTimer;
+const hydrateCards = () => {
+  if (!me) return;
+  document.querySelectorAll(".card[data-id]").forEach(c => {
+    const id = c.dataset.id;
+    if (likedMap.has(id) || likedMap.get(id) === "loading") return;
+    likedMap.set(id, "loading");
+    getDoc(doc(db, "posts", id, "likes", me.uid)).then(sn => { likedMap.set(id, sn.exists()); paintLike(id, sn.exists()); }).catch(() => likedMap.delete(id));
+  });
+};
+new MutationObserver(() => { clearTimeout(hydTimer); hydTimer = setTimeout(hydrateCards, 250); }).observe(document.body, { childList: true, subtree: true });
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest(".cheart");
+  if (!b || !me) return;
+  const c = b.closest(".card"), id = c.dataset.id, p = cardInfo.get(id);
+  if (!p) return;
+  const was = likedMap.get(id) === true;
+  likedMap.set(id, !was);
+  paintLike(id, !was);
+  const lc = c.querySelector(".cheart .n");
+  const bump = d => { if (lc) lc.textContent = Math.max(0, (parseInt(lc.textContent) || 0) + d); };
+  bump(was ? -1 : 1);
+  const batch = writeBatch(db), lr = doc(db, "posts", id, "likes", me.uid), pr = doc(db, "posts", id);
+  if (was) { batch.delete(lr); batch.update(pr, { likeCount: increment(-1) }); }
+  else {
+    batch.set(lr, { at: Date.now() });
+    batch.update(pr, { likeCount: increment(1) });
+    if (p.authorId !== me.uid) batch.set(doc(collection(db, "users", p.authorId, "notifs")), notifData("like", p));
+  }
+  try { await batch.commit(); } catch (err) { likedMap.set(id, was); paintLike(id, was); bump(was ? 1 : -1); toast("Couldn't update: " + errMsg(err)); }
+});
 
 let toastTimer;
 function toast(m) {
@@ -193,6 +239,18 @@ window.addEventListener("offline", () => toast("You're offline. Saved pieces sti
 window.addEventListener("online", () => toast("Back online"));
 
 let installEvt = null;
+const ICON = {
+  home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
+  write: '<path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19zM14 7l3 3"/>',
+  shelf: '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/>',
+  chats: '<path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>',
+  me: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>',
+  bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/>'
+};
+const ico = n => `<svg class="ni" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 const plugCache = {};
 const plug = n => {
@@ -429,9 +487,9 @@ onAuthStateChanged(auth, async user => {
 function renderShell() {
   const dark = document.documentElement.dataset.theme === "dark";
   app.innerHTML = `<header class="top"><div class="topin"><a href="#/" class="brand"><span class="seal sm">Q</span><span>Quill &amp; Margin</span></a>
-    <div class="topbtns"><a href="#/notifs" class="iconbtn" id="bell" aria-label="Notifications">🔔<i id="nb" hidden></i></a><button id="tm" class="iconbtn" aria-label="Toggle night mode">${dark ? "☀" : "☾"}</button></div></div></header>
+    <div class="topbtns"><a href="#/notifs" class="iconbtn" id="bell" aria-label="Notifications">${ico("bell")}<i id="nb" hidden></i></a><button id="tm" class="iconbtn" aria-label="Toggle night mode">${ico(dark ? "sun" : "moon")}</button></div></div></header>
     <main id="view"></main>
-    <nav class="bar"><a href="#/" data-n="home"><b>⌂</b>Home</a><a href="#/write" data-n="write"><b>✎</b>Write</a><a href="#/shelf" data-n="shelf"><b>★</b>Shelf</a><a href="#/chats" data-n="chats"><b>✉</b>Chats<i id="badge" hidden></i></a><a href="#/u/${me.uid}" data-n="me"><b>☺</b>Me</a></nav>`;
+    <nav class="bar"><a href="#/" data-n="home"><b>${ico("home")}</b>Home</a><a href="#/write" data-n="write"><b>${ico("write")}</b>Write</a><a href="#/shelf" data-n="shelf"><b>${ico("shelf")}</b>Shelf</a><a href="#/chats" data-n="chats"><b>${ico("chats")}</b>Chats<i id="badge" hidden></i></a><a href="#/u/${me.uid}" data-n="me"><b>${ico("me")}</b>Me</a></nav>`;
   const n = chatsCache.reduce((a, c) => a + (c.unread?.[me.uid] || 0), 0);
   const b = $("#badge");
   b.textContent = n > 9 ? "9+" : n;
@@ -444,7 +502,7 @@ function renderShell() {
     const d = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = d;
     store.set("theme", d);
-    $("#tm").textContent = d === "dark" ? "☀" : "☾";
+    $("#tm").innerHTML = ico(d === "dark" ? "sun" : "moon");
   };
 }
 
@@ -539,11 +597,10 @@ function feedView(v, t) {
   pendingTag = "";
   v.innerHTML = `<div id="ib"></div><div id="pp"></div><div id="cr"></div>
     <div class="controls">
-      <input id="q" type="search" placeholder="Search titles, writers, tags, words…">
+      <label class="sbox">${ico("search")}<input id="q" type="search" placeholder="Search titles, writers, tags, words…"></label>
       <div class="seg" id="tabs"><button data-t="latest">Latest</button><button data-t="trending">Trending</button><button data-t="following">Following</button></div>
-      <div class="seg" id="seg"><button data-t="all" class="on">All</button><button data-t="story">Stories</button><button data-t="poem">Poems</button></div>
-      <div class="row2"><select id="gs"><option value="">All genres</option>${GENRES.map(g => `<option>${esc(g)}</option>`).join("")}</select><button class="btn ghost sm" id="mt"></button></div>
-      <div class="tags" id="tagbar"></div></div>
+      <div class="chiprow"><div class="seg" id="seg"><button data-t="all" class="on">All</button><button data-t="story">Stories</button><button data-t="poem">Poems</button></div><div class="tags" id="tagbar"></div></div>
+      <div class="row2 frow"><select id="gs"><option value="">All genres</option>${GENRES.map(g => `<option>${esc(g)}</option>`).join("")}</select><button class="btn ghost sm" id="mt"></button></div></div>
     <div id="list" class="list"><p class="muted">Loading…</p></div>
     <div class="center"><button class="btn ghost" id="more" hidden>Load more</button></div>`;
   const score = p => ((p.likeCount || 0) * 2 + (p.commentCount || 0) * 3 + (p.views || 0) * 0.3 + 1) / Math.pow((Date.now() - toMs(p.createdAt)) / 86400000 + 2, 1.2);
@@ -645,7 +702,7 @@ function feedView(v, t) {
     if (!alive || t !== tok || !el) return;
     const rows = docs.map((d, i) => (d && d.exists() ? { id: d.id, ...d.data(), ch: items[i].chapter || 1 } : null)).filter(p => p && visible(p));
     el.innerHTML = rows.length
-      ? `<h3 class="h2">Continue reading</h3><div class="hrow">${rows.map(p => `<a class="chip" href="#/post/${p.id}/${p.ch}"><b>${esc(p.title)}</b><small>${p.chapterCount > 1 ? "Chapter " + p.ch + " of " + p.chapterCount : esc(p.authorName)}</small></a>`).join("")}</div>`
+      ? `<h3 class="cap">Continue reading</h3><div class="hrow">${rows.map(p => `<a class="chip" href="#/post/${p.id}/${p.ch}"><b>${esc(p.title)}</b><small>${p.chapterCount > 1 ? "Chapter " + p.ch + " of " + p.chapterCount : esc(p.authorName)}</small><i class="pg"><u style="width:${p.chapterCount > 1 ? Math.round(p.ch / p.chapterCount * 100) : 50}%"></u></i></a>`).join("")}</div>`
       : "";
   }, () => {}));
 }
@@ -1221,13 +1278,15 @@ async function chapterView(v, id, n, t) {
 }
 
 function shelfView(v, t) {
-  v.innerHTML = '<h1 class="h">My shelf</h1><div id="sl" class="list"><p class="muted center">Loading…</p></div>';
+  v.innerHTML = '<h1 class="h">My shelf</h1><p class="sub" id="ssub"></p><div id="sl" class="list"><p class="muted center">Loading…</p></div>';
   subs.push(onSnapshot(collection(db, "users", me.uid, "shelf"), async s => {
     const ids = s.docs.map(d => ({ id: d.id, at: d.data().at || 0 })).sort((a, b) => b.at - a.at).slice(0, 50);
     const docs = await Promise.all(ids.map(i => getDoc(doc(db, "posts", i.id)).catch(() => null)));
     if (t !== tok) return;
     const ps = docs.filter(d => d && d.exists()).map(d => ({ id: d.id, ...d.data() })).filter(visible);
     const sl = $("#sl");
+    const ss = $("#ssub");
+    if (ss) ss.textContent = ps.length + " saved read" + (ps.length === 1 ? "" : "s");
     if (sl) sl.innerHTML = ps.length ? ps.map(p => cardHtml(p)).join("") : '<p class="muted center">Nothing saved yet. Tap ☆ Save on any piece.</p>';
   }, e => toast("Can't load shelf: " + e.code)));
 }
@@ -1328,9 +1387,10 @@ async function profileView(v, uid, t) {
        <button type="button" class="mi" id="so">Sign out</button>
        <p class="fine">Your ID: ${esc(me.uid)}</p>`
     : `<button type="button" class="mi" id="fw"></button><a class="mi" href="#/chat/${esc(uid)}">Message</a><button type="button" class="mi" id="mu"></button><button type="button" class="mi dng" id="bk"></button>`;
-  v.innerHTML = `<section class="profile"><div class="pmenu"><button type="button" class="pmbtn" id="pmb" aria-label="Menu" aria-expanded="false">${HAM}</button><div class="pmd" id="pmd" hidden>${menu}</div></div>${av(uid, u.name, u.photo, "lg")}<h1>${esc(u.name)}</h1><p class="muted" id="pst"></p>
+  v.innerHTML = `<section class="profile">${av(uid, u.name, u.photo, "lg")}<h1>${esc(u.name)}</h1><p class="muted" id="pst"></p>
     <p class="muted"><span id="fc">0 followers</span>${mine ? ' · <span id="fg">0 following</span>' : ""}${st ? ` · 🔥 ${st}-day streak` : ""}</p>
-    <div class="badges">${badgeHtml(mine ? me.badges : u.badges)}</div></section>
+    <div class="badges">${badgeHtml(mine ? me.badges : u.badges)}</div>
+    <div class="pacts">${mine ? '<button type="button" class="btn cream" id="epr">Edit profile</button>' : `<a class="btn cream" href="#/chat/${esc(uid)}">Message</a>`}<div class="pmenu"><button type="button" class="pmbtn" id="pmb" aria-label="Menu" aria-expanded="false">${HAM}</button><div class="pmd" id="pmd" hidden>${menu}</div></div></div></section>
     ${mine ? '<div class="sheet" id="sheet" hidden><div class="sheet-h"><b>Picture &amp; border</b><button type="button" class="btn sm" id="shx">Done</button></div><div id="pe" class="pe"></div></div>' : ""}
     <h3>Writings</h3><div id="pl" class="list"></div>`;
   const pmb = $("#pmb"), pmd = $("#pmd");
@@ -1399,6 +1459,7 @@ async function profileView(v, uid, t) {
     const sheet = $("#sheet");
     const setSheet = on => { sheet.hidden = !on; document.body.classList.toggle("noscroll", on); };
     $("#opic").onclick = () => setSheet(true);
+    $("#epr").onclick = () => setSheet(true);
     $("#shx").onclick = () => setSheet(false);
     subs.push(() => document.body.classList.remove("noscroll"));
     $("#pe").onclick = e => {

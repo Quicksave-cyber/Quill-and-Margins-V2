@@ -1,4 +1,4 @@
-const V = "qm-v11";
+const V = "qm-v13";
 const ASSETS = ["./", "index.html", "style.css", "app.js", "firebase-config.js", "manifest.json", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 
 self.addEventListener("install", e => {
